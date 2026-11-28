@@ -86,6 +86,11 @@ class CupIn(BaseModel):
     sensory_notes: str = Field(min_length=5, max_length=350)
 
 
+class CorrectionIn(BaseModel):
+    corrected_class: CupClass
+    reason: str = Field(min_length=10, max_length=350)
+
+
 class DispositionIn(BaseModel):
     decision: Decision
     note: str = Field(min_length=5, max_length=350)

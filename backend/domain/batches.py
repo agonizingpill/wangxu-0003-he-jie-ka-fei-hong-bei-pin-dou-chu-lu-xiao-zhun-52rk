@@ -10,11 +10,14 @@ router = APIRouter(tags=["Roast batches"])
 
 BATCH_VIEW = """
 SELECT b.code,b.blend_code,blends.display_name AS blend_name,b.roaster,b.roasted_at,b.green_weight_g,
-       CASE WHEN d.decision='release' THEN 'released'
+       CASE WHEN s.recalculating THEN 'recalculating'
+            WHEN d.decision='release' THEN 'released'
             WHEN d.decision='hold' THEN 'held'
             WHEN s.batch_code IS NOT NULL THEN 'scored'
             WHEN t.batch_code IS NOT NULL THEN 'trace_logged'
-            ELSE 'registered' END AS state
+            ELSE 'registered' END AS state,
+       s.recalculating AS score_recalculating,
+       s.calibration_revision_id AS score_calibration_revision
 FROM roast_batches b
 JOIN blends ON blends.code=b.blend_code
 LEFT JOIN roast_traces t ON t.batch_code=b.code

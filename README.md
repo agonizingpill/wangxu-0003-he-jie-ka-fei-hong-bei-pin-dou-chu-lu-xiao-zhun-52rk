@@ -41,13 +41,26 @@ docker compose down
 | `GET/POST /roasts` | 按滚筒查看炉次或登记一炉 |
 | `GET/POST /roasts/{code}/trace` | 保存后查验不可覆写的探针轨迹 |
 | `POST /calibration/references`、`GET /calibration/coverage` | 导入独立杯测历史曲线或查验校准覆盖 |
+| `POST /calibration/references/{code}/corrections`、`GET /calibration/references/{code}/corrections` | 更正记错的历史杯测（仅管理员，附原因）并查看版本流水 |
 | `POST /roasts/{code}/grade`、`GET /jobs/{id}`、`GET /roasts/{code}/score` | 异步评分并查看校准证据 |
+| `GET /roasts/{code}/score/history` | 查看被更正替换掉的历次评分依据 |
+| `POST/GET /calibration/roasts/{code}/recalculation` | 失败后重试重算，或查询某炉重算状态与所用杯测版本 |
 | `POST /roasts/{code}/panel-packet`、`GET /blind-panel/{code}`、`POST /blind-panel/{code}/result` | 用盲码派样、验样和回填感官结果 |
 | `GET/POST /roasts/{code}/disposition`、`GET /service-loadout` | 签看处置单，读门店交接单 |
 
+## 杯测更正与评分重算
+
+历史杯测记错时，管理员对该参考提交更正并附原因。系统不覆写原始杯测，而是在 `cup_reference_revisions` 中追加一个新版本（版本号递增），训练集与覆盖统计只取最新版本。一次更正会立即失效**同拼方、同滚筒、烘焙日晚于该参考日且已发起评分**的炉次评分，并为每炉入队一条 `recalc_roast` 重算任务；其他炉次不受影响。
+
+- 重算合格前，受影响炉次暂停签发处置单（含留样）、暂停派盲样，已签发的放行单暂时从门店交接单中隐藏；未受影响炉次照常作业。
+- 用旧参考算出、在更正之后才完成的评分一律作废，不会覆盖失效状态。
+- 已签处置单保留当时所依据的评分任务（`score_job_id`）与历史评分；重算合格后原单自动恢复领用，无需重签。
+- 重算任务失败可通过 `POST /calibration/roasts/{code}/recalculation` 重试；评分证据中的 `cup_reference_versions` 记录每条参考实际使用的杯测版本，`GET /roasts/{code}/score/history` 可复核历次被替换的评分依据。
+- 无实际变化（与当前杯测级别相同）的更正会被拒绝。
+
 ## 模型与放行口径
 
-探针输入为从零起计的时间秒、豆温、排气温度和一爆时间。特征为下豆秒、下豆温、发展时间百分比、末段豆温升速（°C/min）和发展阶段的平均排气温。随机森林含 72 棵树，种子为 89，预测分类为欠熟、平衡与烘深。训练限同拼方同滚筒且早于当前上海当地烘焙日的参考，每个参与拟合的日期均包含三个杯测级别。至少需要三个完整日期及 18 条参考。三折 GroupKFold 按日期留组，记录每折平衡准确率及输入摘要 SHA-256。放行要求平均平衡准确率至少 0.70、平衡类置信度至少 0.65，且独立杯测判为平衡。无法满足放行条件时，可凭签署的杯测结果留样待查。合成参考用于复现流程，投产需要本地杯测档案和门店复审标准。
+探针输入为从零起计的时间秒、豆温、排气温度和一爆时间。特征为下豆秒、下豆温、发展时间百分比、末段豆温升速（°C/min）和发展阶段的平均排气温。随机森林含 72 棵树，种子为 89，预测分类为欠熟、平衡与烘深。训练限同拼方同滚筒且早于当前上海当地烘焙日的参考，每个参与拟合的日期均包含三个杯测级别。至少需要三个完整日期及 18 条参考。三折 GroupKFold 按日期留组，记录每折平衡准确率及输入摘要 SHA-256。评分证据同时给出 `cup_reference_versions`，列明训练集中每条参考实际采用的杯测版本（未更正者为版本 0）。放行要求平均平衡准确率至少 0.70、平衡类置信度至少 0.65，且独立杯测判为平衡。无法满足放行条件时，可凭签署的杯测结果留样待查。合成参考用于复现流程，投产需要本地杯测档案和门店复审标准。
 
 ## 技术与目录
 

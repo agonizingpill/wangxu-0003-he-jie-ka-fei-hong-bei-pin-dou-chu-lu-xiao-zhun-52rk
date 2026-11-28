@@ -8,6 +8,7 @@ from core.db import transaction
 from core.errors import DomainError
 from domain.batches import get_batch
 from domain.contracts import CupIn
+from domain.corrections import require_not_recalculating
 from domain.scoring import read_score
 from domain.traces import get_trace
 
@@ -26,6 +27,7 @@ def get_cup(conn, code):
 def issue_packet(batch_code: str, actor=Depends(allow(*PANEL_ROLES))):
     with transaction() as conn:
         get_batch(conn, batch_code, lock=True)
+        require_not_recalculating(conn, batch_code)
         read_score(conn, batch_code)
         if conn.execute("SELECT 1 FROM blind_cups WHERE batch_code=%s", (batch_code,)).fetchone():
             raise DomainError(409, "A blind packet already exists for this roast")

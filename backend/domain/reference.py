@@ -25,11 +25,29 @@ def add_reference(conn, body: ReferenceIn, *, seed=False):
 
 
 def prior_samples(conn, blend: str, roaster: str, day: date):
+    # cup_class is overwritten by the latest accepted revision, so scoring always
+    # trains against the corrected cupping basis.
     return conn.execute("""
-        SELECT * FROM calibration_roasts
-        WHERE blend_code=%s AND roaster=%s AND roast_day<%s
-        ORDER BY roast_day DESC,reference_code LIMIT 300
+        SELECT r.reference_code,r.blend_code,r.roaster,r.roast_day,r.probe_file,
+               COALESCE(v.cup_class, r.cup_class) AS cup_class,
+               r.drop_seconds,r.drop_celsius,r.development_percent,
+               r.final_rise_celsius_per_min,r.mean_exhaust_celsius,
+               COALESCE(v.version, 0) AS cup_version,
+               r.current_revision_id
+        FROM calibration_roasts r
+        LEFT JOIN LATERAL (
+            SELECT cup_class, version
+            FROM cup_reference_revisions v
+            WHERE v.reference_code = r.reference_code
+            ORDER BY v.version DESC LIMIT 1
+        ) v ON TRUE
+        WHERE r.blend_code=%s AND r.roaster=%s AND r.roast_day<%s
+        ORDER BY r.roast_day DESC,r.reference_code LIMIT 300
         """, (blend, roaster, day)).fetchall()
+
+
+def latest_revision_id(conn) -> int | None:
+    return conn.execute("SELECT max(revision_id) AS revision_id FROM cup_reference_revisions").fetchone()["revision_id"]
 
 
 @router.post("/references", status_code=201)
@@ -42,8 +60,17 @@ def log_reference(body: ReferenceIn, _actor=Depends(allow("admin"))):
 def coverage(blend_code: str, roaster: Machine, _actor=Depends(allow())):
     with transaction() as conn:
         days = conn.execute("""
-            SELECT roast_day,cup_class,count(*) AS observations
-            FROM calibration_roasts WHERE blend_code=%s AND roaster=%s
-            GROUP BY roast_day,cup_class ORDER BY roast_day DESC,cup_class
+            SELECT r.roast_day,
+                   COALESCE(v.cup_class, r.cup_class) AS cup_class,
+                   count(*) AS observations
+            FROM calibration_roasts r
+            LEFT JOIN LATERAL (
+                SELECT cup_class FROM cup_reference_revisions v
+                WHERE v.reference_code = r.reference_code
+                ORDER BY v.version DESC LIMIT 1
+            ) v ON TRUE
+            WHERE r.blend_code=%s AND r.roaster=%s
+            GROUP BY r.roast_day, COALESCE(v.cup_class, r.cup_class)
+            ORDER BY r.roast_day DESC, cup_class
             """, (blend_code, roaster)).fetchall()
         return {"blend_code": blend_code, "roaster": roaster, "coverage": days}
